@@ -6,6 +6,20 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { loadModel, goalsExp } from './model.mjs';
 
+// Próxima fecha de una competición. Antes se tomaba la fecha de número más bajo sin jugar, pero un partido postergado de una fecha vieja
+// (p. ej. Rayo–Athletic de la fecha 8 jugándose en diciembre) la desplazaba y la fecha de verdad quedaba afuera.
+// Ahora la "próxima fecha" es la que más partidos tiene en los primeros 10 días que vienen; los partidos postergados de fechas anteriores
+// se suman si caen dentro de esa ronda (hasta 7 días después de su último partido) y conservan su propio número de fecha.
+export function nextRound(sched){
+  const ms=[...sched].filter(m=>m.utcDate).sort((x,y)=>Date.parse(x.utcDate)-Date.parse(y.utcDate));
+  if(!ms.length) return { md:null, pick:()=>false };
+  const t0=Date.parse(ms[0].utcDate), win=ms.filter(m=>Date.parse(m.utcDate)<=t0+10*864e5), cnt={};
+  win.forEach(m=>{ cnt[m.matchday]=(cnt[m.matchday]||0)+1; });
+  const md=+Object.entries(cnt).sort((x,y)=>y[1]-x[1]||(+x[0])-(+y[0]))[0][0];
+  const last=Math.max(...ms.filter(m=>m.matchday===md).map(m=>Date.parse(m.utcDate)));
+  return { md, pick:m=>m.matchday===md || (m.matchday<md && Date.parse(m.utcDate)>=t0 && Date.parse(m.utcDate)<=last+7*864e5) };
+}
+
 const COMPS = { epl:'PL', esp:'PD', ita:'SA', ger:'BL1', fra:'FL1', ned:'DED', ppl:'PPL', bra:'BSA', ucl:'CL' }; // Europa League no está en el plan gratuito
 const fmtDate = d => d.toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',year:'numeric',timeZone:'America/Argentina/Buenos_Aires'});
 
@@ -90,10 +104,10 @@ export async function build(api, previous, crests={}, recent={}, model=null, pre
     }catch(e){ console.warn(prev.id,'no se pudieron bajar los partidos jugados:',e.message); }
     const sc = (await api(`/competitions/${code}/scorers?limit=15`)).scorers.map(s=>[s.player.name, s.team.shortName||s.team.name, s.goals, s.team.name]);
     const sched = (await api(`/competitions/${code}/matches?status=SCHEDULED`)).matches;
-    const md = Math.min(...sched.map(m=>m.matchday));
+    const { md, pick:inRound } = nextRound(sched);
     const byName = Object.fromEntries(rows.map(r=>[r[0],r]));
     const misses = new Set();
-    const fixtures = sched.filter(m=>m.matchday===md).map(m=>{
+    const fixtures = sched.filter(inRound).map(m=>{
       const h=m.homeTeam.shortName||m.homeTeam.name, a=m.awayTeam.shortName||m.awayTeam.name;
       let pm = model && prev.id!=='ucl' ? model.predict(prev.id,h,a) : null;           // modelo D; la Champions mezcla ligas y usa el modelo simple
       if(!pm && prev.id==='ucl' && model && model.predictCup && byName[h] && byName[a]) pm = model.predictCup(h,a,probs(byName[h],byName[a]));   // Champions: Poisson + Elo de cada equipo en su liga (si a alguno le falta el Elo, queda el Poisson solo)
