@@ -109,6 +109,10 @@ export const drawBoost=pr=>{ if(!pr||!pr.p||DRAW_K===1) return pr; const q=[pr.p
 export const modelD=(st,h,a)=>{ teamOf(st,h); teamOf(st,a); return drawBoost(blend(modelX(st,h,a),modelElo(st,h,a),W_X)); };
 const MODELS = { X:(st,h,a)=>modelX(st,h,a), A:(st,h,a)=>modelA(st,h,a), B:(st,h,a)=>modelB(st,h,a), C:(st,h,a)=>modelElo(st,h,a), mercado:modelMarket };
 
+// Temporada actual: Europa va de julio a junio (2026-27 = "2627"); Brasil es el año calendario.
+export const curSeasonCode=(now=new Date())=>{ const y=now.getUTCMonth()>=6?now.getUTCFullYear():now.getUTCFullYear()-1; return String(y).slice(2)+String(y+1).slice(2); };
+export const isCurrentSeason=(lg,se,now=new Date())=> lg==='bra' ? String(se)===String(now.getUTCFullYear()) : String(se)===curSeasonCode(now);
+const MIN_TEMP=100;   // con menos partidos evaluados en la temporada (p. ej. en agosto) no se muestra solo esa temporada: se usa todo el historial
 function outcome(m){ return m.hg>m.ag?0:m.hg===m.ag?1:2; }
 
 export function evaluate(matches, ctx={}){
@@ -161,7 +165,7 @@ export function summarize(acc){
 
 // Con history.json (football-data.co.uk): varias temporadas, sin límite de pedidos y con cuotas del mercado.
 function fromHistory(file){
-  const H=JSON.parse(fs.readFileSync(file,'utf8')), parts=[], detail={}, byL={};
+  const H=JSON.parse(fs.readFileSync(file,'utf8')), parts=[], cur=[], detail={}, byL={};
   for(const r of H.partidos){ const [lg,se,date,h,a,hg,ag,o1,o2,o3,u1,u2,hs,as_,hst,ast]=r;
     const m={h,a,date,hg,ag,hs,as:as_,hst,ast}; if(o1) m.odds=[o1,o2,o3]; if(u1) m.ou=[u1,u2];
     ((byL[lg]=byL[lg]||{})[se]=byL[lg][se]||[]).push(m); }
@@ -169,18 +173,18 @@ function fromHistory(file){
     const ctx={ elo:{}, needOdds:true, cal:{ hist:[], T:1 } };
     for(const se of Object.keys(seasons).sort()){
       for(const t of Object.keys(ctx.elo)) ctx.elo[t]=1500+0.75*(ctx.elo[t]-1500);   // al empezar cada temporada, vuelven un poco al promedio
-      const acc=evaluate(seasons[se],ctx); parts.push(acc); detail[`${lg}-${se}`]=summarize(acc);
+      const acc=evaluate(seasons[se],ctx); parts.push(acc); if(isCurrentSeason(lg,se)) cur.push(acc); detail[`${lg}-${se}`]=summarize(acc);
       console.log(`${lg} ${se}: ${seasons[se].length} partidos, evaluados ${acc.A.n}`);
     }
   }
-  return { parts, detail, fuente:'football-data.co.uk' };
+  return { parts, cur, detail, fuente:'football-data.co.uk' };
 }
 
 async function main(){
   const histFile=new URL('../history.json',import.meta.url);
   if(fs.existsSync(histFile)){
-    const { parts, detail, fuente }=fromHistory(histFile);
-    return report(parts, detail, fuente);
+    const { parts, cur, detail, fuente }=fromHistory(histFile);
+    return report(parts, detail, fuente, cur);
   }
   const key=process.env.FOOTBALL_DATA_KEY; if(!key){ console.error('Falta FOOTBALL_DATA_KEY'); process.exit(1); }
   const api=async p=>{ await new Promise(r=>setTimeout(r,7000)); const res=await fetch('https://api.football-data.org/v4'+p,{headers:{'X-Auth-Token':key}}); if(!res.ok) throw new Error(p+' -> '+res.status); return res.json(); };
@@ -196,12 +200,15 @@ async function main(){
   }
   return report(parts, detail, 'api.football-data.org');
 }
-function report(parts, detail, fuente){
+function report(parts, detail, fuente, cur){
   if(!parts.length){ console.error('Sin datos para evaluar'); process.exit(1); }
-  const total=summarize(merge(parts));
+  const historico=summarize(merge(parts));
+  const act=cur&&cur.length?summarize(merge(cur)):null, usaTemp=!!(act&&(act.F||act.D)&&(act.F||act.D).partidos>=MIN_TEMP);
+  const total=usaTemp?act:historico, temporada=usaTemp?'actual':'historial completo';
+  console.log(usaTemp?'\nSOLO TEMPORADA ACTUAL':'\nHISTORIAL COMPLETO (la temporada actual todavía tiene pocos partidos)');
   console.log('\nRESULTADO TOTAL (menos Brier y logloss = mejor; más aciertos = mejor)');
   console.table(Object.fromEntries(Object.entries(total).map(([k,v])=>[k,{partidos:v.partidos,aciertos_pct:v.aciertos,brier:v.brier,logloss:v.logloss,brier_mas25:v.brier_mas25}])));
   console.log('Calibración de "gana el local" (predicho % vs real %):'); for(const k of Object.keys(total)) console.log(k, total[k].calibracion_local.map(b=>`${b.predicho}→${b.real}(n=${b.n})`).join('  '));
-  fs.writeFileSync(new URL('../backtest.json',import.meta.url), JSON.stringify({generado:new Date().toISOString(),fuente,total,detalle:detail},null,1));
+  fs.writeFileSync(new URL('../backtest.json',import.meta.url), JSON.stringify({generado:new Date().toISOString(),fuente,temporada,total,total_historico:historico,detalle:detail},null,1));
 }
 if (process.argv[1]===fileURLToPath(import.meta.url)) main();
