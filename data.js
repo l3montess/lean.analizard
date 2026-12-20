@@ -5,7 +5,7 @@ window.DATA = [
   "name": "Premier League",
   "pill": "Inglaterra",
   "desc": "Temporada 2026-27. 20 equipos.",
-  "asof": "19/12/2026",
+  "asof": "20/12/2026",
   "groups": {
    "Liga": [
     [
@@ -474,7 +474,7 @@ window.DATA = [
   "name": "LaLiga",
   "pill": "España",
   "desc": "Temporada 2026-27. 20 equipos.",
-  "asof": "19/12/2026",
+  "asof": "20/12/2026",
   "groups": {
    "Liga": [
     [
@@ -862,7 +862,7 @@ window.DATA = [
   "name": "Ligue 1",
   "pill": "Francia",
   "desc": "Temporada 2026-27. 18 equipos.",
-  "asof": "19/12/2026",
+  "asof": "20/12/2026",
   "groups": {
    "Liga": [
     [
